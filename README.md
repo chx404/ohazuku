@@ -2,7 +2,7 @@
 
 OHAZUKU 是面向华为鸿蒙圆形智能手表的本机调试授权工具。完成系统无线调试授权后，OHAZUKU 在表上连接本机调试服务，以 `uid=2000(shell)` 身份提供受控能力。你可以按应用授权、撤销和查看调用记录。
 
-[下载 0.9.6](https://github.com/chx404/ohazuku/releases/tag/v0.9.6) · [使用指南](docs/user-guide.md) · [圆表预览](docs/preview.md)
+[下载 0.9.7](https://github.com/chx404/ohazuku/releases/tag/v0.9.7) · [使用指南](docs/user-guide.md) · [圆表预览](docs/preview.md)
 
 | 黑色主题 | 白色主题 |
 | --- | --- |
@@ -17,10 +17,10 @@ OHAZUKU 是面向华为鸿蒙圆形智能手表的本机调试授权工具。完
 
 ## 下载与安装
 
-0.9.6 提供未签名 HAP 和完整工程源码。初次部署请下载并解压源码 ZIP，在 DevEco Studio 打开工程，配置适用于自己设备的调试签名后运行。[华为调试签名文档](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/ide-hmos-signing/)
+0.9.7 提供未签名 HAP 和完整工程源码。初次部署请下载并解压源码 ZIP，在 DevEco Studio 打开工程，配置适用于自己设备的调试签名后运行。[华为调试签名文档](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/ide-hmos-signing/)
 
-0.9.6 首次连接时通过系统密钥库生成独立的调试身份。以前授权过 0.9.5 或更早版本的设备，请先在系统无线调试设置中撤销旧授权，再为新版授权。[升级说明](docs/user-guide.md)
+0.9.7 首次连接时通过系统密钥库生成独立的调试身份。以前授权过 0.9.5 或更早版本的设备，请先在系统无线调试设置中撤销旧授权，再为新版授权。[升级说明](docs/user-guide.md)
 
-应用目标为支持无线调试的 HarmonyOS 穿戴设备。0.9.6 已完成构建及离线签名测试，真机上的首次授权和重启后重连尚待验证。圆表截图和宣传片以 0.9.5 的界面为基准。
+应用目标为支持无线调试的 HarmonyOS 穿戴设备。0.9.7 已完成构建及离线签名测试，真机上的首次授权和重启后重连尚待验证。圆表截图和宣传片以 0.9.5 的界面为基准。
 
 [许可证](LICENSE)

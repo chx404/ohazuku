@@ -420,8 +420,9 @@ export class HdcWire {
     try {
       pem = this.toPem(await getHdcPublicKey());
     } catch (err) {
-      const e = err as Error;
+      const e = err as BusinessError;
       this.lastError = 'key store: ' + e.message;
+      ozlog('key store failed, code=' + String(e.code));
       return false;
     }
 
@@ -503,8 +504,9 @@ export class HdcWire {
     try {
       sig = await signHdcChallenge(utf8Encode(nonce));
     } catch (err) {
-      const e = err as Error;
+      const e = err as BusinessError;
       this.lastError = 'sign: ' + e.message;
+      ozlog('sign failed, code=' + String(e.code));
       return false;
     }
     const b64: util.Base64Helper = new util.Base64Helper();

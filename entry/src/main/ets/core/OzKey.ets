@@ -17,7 +17,7 @@ let pendingPublicKey: Promise<Uint8Array> | null = null;
 
 async function loadPublicKey(): Promise<Uint8Array> {
   const options: huks.HuksOptions = { properties: [] };
-  if (!await huks.isKeyItemExist(HDC_KEY_ALIAS, options)) {
+  if (!await huks.hasKeyItem(HDC_KEY_ALIAS, options)) {
     await huks.generateKeyItem(HDC_KEY_ALIAS, { properties: SIGN_PROPERTIES });
   }
   const result: huks.HuksReturnResult = await huks.exportKeyItem(HDC_KEY_ALIAS, options);
