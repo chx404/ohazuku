@@ -11,4 +11,4 @@
 | 日志 | ![黑色主题日志](previews/03-audit-log.png) | ![白色主题日志](previews/03-audit-log-light.png) |
 | 设置 | ![黑色主题设置](previews/04-settings.png) | ![白色主题设置](previews/04-settings-light.png) |
 
-[扫描中](previews/05-scan-light.png) · [连接失败](previews/06-error-light.png) · [动态宣传片](https://github.com/chx404/ohazuku/releases/tag/v0.9.5-preview)
+[扫描中](previews/05-scan-light.png) · [连接失败](previews/06-error-light.png) · [动态宣传片](https://github.com/chx404/ohazuku/releases/tag/v0.9.6)

@@ -1,0 +1,12 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "ohazuku shell gateway module"
+    },
+    {
+      "name": "app_name",
+      "value": "ohazuku"
+    }
+  ]
+}

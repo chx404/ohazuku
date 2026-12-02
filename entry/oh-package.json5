@@ -1,0 +1,9 @@
+{
+  "name": "entry",
+  "version": "0.0.1",
+  "description": "OHAZUKU P0 probe module",
+  "main": "",
+  "author": "",
+  "license": "MIT",
+  "dependencies": {}
+}

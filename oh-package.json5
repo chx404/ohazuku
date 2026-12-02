@@ -1,0 +1,10 @@
+{
+  "modelVersion": "6.1.1",
+  "name": "ohazuku-probe",
+  "version": "0.0.1",
+  "description": "OHAZUKU P0 probe: can a normal app reach the device-local hdcd?",
+  "main": "",
+  "author": "",
+  "license": "MIT",
+  "dependencies": {}
+}
