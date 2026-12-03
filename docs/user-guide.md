@@ -1,16 +1,16 @@
 # OHAZUKU 使用指南
 
-本指南对应 0.9.7。应用目标为支持开发者模式和无线调试的 HarmonyOS 穿戴设备。
+本指南对应 0.9.8。应用目标为支持开发者模式和无线调试的 HarmonyOS 穿戴设备。
 
 ## 安装到自己的手表
 
-1. 在 [0.9.7 发布页](https://github.com/chx404/ohazuku/releases/tag/v0.9.7) 下载并解压 `ohazuku-source-0.9.7.zip`。
+1. 在 [0.9.8 发布页](https://github.com/chx404/ohazuku/releases/tag/v0.9.8) 下载并解压 `ohazuku-source-0.9.8.zip`。
 2. 用 DevEco Studio 打开包含 `AppScope` 和 `entry` 的目录，连接用于调试的手表。
 3. 按华为官方说明配置调试签名，选择你的手表并运行。发布页也提供供开发者自行签名的未签名 HAP。[华为调试签名文档](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/ide-hmos-signing/)
 
 ## 从旧版本升级
 
-0.9.7 第一次连接时会通过 HarmonyOS 系统密钥库创建新的调试身份。如果以前授权过 0.9.5 或更早版本，请先在系统无线调试设置中撤销旧授权，然后为新版本重新授权。若系统仅提供清除全部调试授权，其他已配对工具也需要重新授权。
+0.9.8 第一次连接时会通过 HarmonyOS 系统密钥库创建新的调试身份。如果以前授权过 0.9.5 或更早版本，请先在系统无线调试设置中撤销旧授权，然后为新版本重新授权。若系统仅提供清除全部调试授权，其他已配对工具也需要重新授权。
 
 ## 在表上启用
 

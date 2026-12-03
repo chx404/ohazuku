@@ -5,7 +5,7 @@ export class CrownFocus {
 
   request(action: () => void, active: () => boolean): void {
     this.cancel();
-    this.defer(action, active, this.epoch, 0);
+    this.tryFocus(action, active, this.epoch, 0);
   }
 
   cancel(): void {
@@ -16,18 +16,17 @@ export class CrownFocus {
     }
   }
 
-  private defer(action: () => void, active: () => boolean, ticket: number, attempt: number): void {
-    this.timer = setTimeout(() => {
-      if (ticket !== this.epoch) { return; }
-      this.timer = -1;
-      try {
-        if (!active()) { return; }
-        action();
-      } catch (err) {
-        if (ticket === this.epoch && attempt < 5) {
-          this.defer(action, active, ticket, attempt + 1);
-        }
-      }
-    }, 80);
+  private tryFocus(action: () => void, active: () => boolean, ticket: number, attempt: number): void {
+    if (ticket !== this.epoch || !active()) { return; }
+    try {
+      action();
+    } catch (err) {
+      if (ticket !== this.epoch || attempt === 3) { return; }
+      this.timer = setTimeout(() => {
+        if (ticket !== this.epoch) { return; }
+        this.timer = -1;
+        this.tryFocus(action, active, ticket, attempt + 1);
+      }, attempt === 0 ? 0 : 16);
+    }
   }
 }

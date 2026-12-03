@@ -26,6 +26,7 @@ import { HdcWire, ExecResult } from '../core/HdcWire';
 import { OzGrant, Client, AuditEntry, CAPS } from '../core/OzGrant';
 import { OzServer } from '../core/OzServer';
 import { CrownFocus } from '../core/CrownFocus';
+import { PressTiltBox } from '../core/PressTilt';
 import { crownScroll, setCrownScrollHeight } from '../core/WatchFeedback';
 
 const LOOP_HOST: string = '127.0.0.1';
@@ -87,7 +88,7 @@ class ThemePalette {
   errTagBg: string = MX_ERR_TAG_BG;
   errTagFg: string = MX_ERR_TAG_FG;
   switchOffBg: string = '#39393E';
-  dotIdle: string = '#3A3A3E';
+  dotIdle: string = '#66666C';
 }
 
 const DARK_THEME: ThemePalette = new ThemePalette();
@@ -122,7 +123,7 @@ function createLightTheme(): ThemePalette {
   t.errTagBg = '#F2C6C6';
   t.errTagFg = '#851414';
   t.switchOffBg = '#D4D7DF';
-  t.dotIdle = '#C5CAD3';
+  t.dotIdle = '#818997';
   return t;
 }
 
@@ -141,6 +142,10 @@ const R_CARD: number = 16;
 const R_CTRL: number = 12;
 const R_TAG: number = 6;
 const CARD_GAP: number = 10;
+const SLIDE_WIDTH: number = 0.76;
+const SLIDE_BOTTOM_MARGIN: number = 18;
+const SLIDE_FADE_LENGTH: number = 4;
+const PORT_DIALOG_FOCUS_ID: string = 'oz-port-title';
 
 const CAPS_READ: string[] = ['whoami', 'device.model', 'device.api', 'sa.list', 'app.list'];
 const CAPS_WRITE: string[] = ['screen.capture', 'app.start', 'app.stop', 'app.detail'];
@@ -255,7 +260,7 @@ class UI {
   errTagBg: string = MX_ERR_TAG_BG;
   errTagFg: string = MX_ERR_TAG_FG;
   switchOffBg: string = '#39393E';
-  dotIdle: string = '#3A3A3E';
+  dotIdle: string = '#66666C';
 }
 
 /** One row of the SHELL-user list, derived in paint(). */
@@ -342,6 +347,7 @@ struct Index {
   @State activationError: string = '';
   @State appRows: AppRow[] = [];
   @State logRows: LogRow[] = [];
+  @State slideBottomPadding: number = 27;
 
   private bundles: string[] = [];
   private displayBundles: Set<string> = new Set<string>();
@@ -351,6 +357,7 @@ struct Index {
   private lastAuditEntries: AuditEntry[] = [];
   private pager: ArcSwiperController = new ArcSwiperController();
   private crownFocus: CrownFocus = new CrownFocus();
+  private portInputFocused: boolean = false;
   private wire: HdcWire = new HdcWire();
   private grant: OzGrant = new OzGrant();
   private server: OzServer | null = null;
@@ -449,7 +456,7 @@ struct Index {
   onPageShow(): void {
     this.active = true;
     this.refreshVisibleAudit();
-    this.focusSlide();
+    this.focusForeground();
     if (!this.autoEnabled || this.attachTimer !== -1) { return; }
     if (this.connected && !this.wire.isReady()) { this.releaseConnection(); }
     if (!this.connected) {
@@ -487,7 +494,7 @@ struct Index {
     }
     if (this.tab > 0) {
       this.tab = 0;
-      this.focusSlide();
+      this.focusForeground();
       return true;
     }
     return false;
@@ -736,11 +743,31 @@ struct Index {
     return this.s3;
   }
 
-  private focusSlide(): void {
+  private focusForeground(): void {
     const index: number = this.tab;
+    const modal: boolean = this.portDialogOpen;
     this.crownFocus.request(() => {
-      this.getUIContext().getFocusController().requestFocus('oz-slide-' + index);
-    }, () => this.active && !this.portDialogOpen && this.tab === index);
+      this.getUIContext().getFocusController().requestFocus(modal ? PORT_DIALOG_FOCUS_ID : 'oz-slide-' + index);
+    }, () => this.active && this.portDialogOpen === modal && (modal ? !this.portInputFocused : this.tab === index));
+  }
+
+  private scrollWithCrown(event: CrownEvent, index: number): void {
+    if (!this.active || this.portDialogOpen || this.tab !== index) {
+      event.stopPropagation();
+      return;
+    }
+    crownScroll(event, this.scrollerFor(index));
+  }
+
+  private resizeSlidePadding(viewportWidth: number): void {
+    if (!Number.isFinite(viewportWidth) || viewportWidth <= 0) { return; }
+    // The final card must clear the circle where the sides of the slide meet the watch face.
+    const chordInset: number = Math.ceil(viewportWidth / 2 * (1 - Math.sqrt(1 - SLIDE_WIDTH * SLIDE_WIDTH)));
+    this.slideBottomPadding = Math.max(24, chordInset + SLIDE_FADE_LENGTH - SLIDE_BOTTOM_MARGIN);
+  }
+
+  private pressOverlay(): string {
+    return this.ui.lightTheme ? '#08000000' : '#05FFFFFF';
   }
 
   private prefs(): preferences.Preferences | null {
@@ -790,16 +817,17 @@ struct Index {
 
   private openPortDialog(): void {
     if (this.busy || this.activationSaving) { return; }
-    this.crownFocus.cancel();
     this.portText = this.manualPort > 0 ? this.manualPort.toString() : '';
     this.activationError = '';
     this.portDialogOpen = true;
+    this.focusForeground();
   }
 
   private closePortDialog(): void {
     this.portDialogOpen = false;
+    this.portInputFocused = false;
     this.activationError = '';
-    if (this.active) { this.focusSlide(); }
+    if (this.active) { this.focusForeground(); }
   }
 
   private async submitPort(): Promise<void> {
@@ -1210,237 +1238,501 @@ struct Index {
   // ---------------------------------------------------------------- pages
 
   @Builder
+  inactiveHero() {
+    Row({ space: 10 }) {
+      if (this.ui.busy) {
+        LoadingProgress()
+          .width(22)
+          .height(22)
+          .color(this.ui.heroFg)
+      } else {
+        Image($r('app.media.ic_error_outline'))
+          .width(22)
+          .height(22)
+          .fillColor(this.ui.heroFg)
+      }
+
+      Column({ space: 3 }) {
+        Row({ space: 5 }) {
+          Text(this.ui.headline)
+            .fontSize(15)
+            .fontWeight(550)
+            .fontColor(this.ui.heroFg)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .flexShrink(1)
+          if (this.ui.heroTag.length > 0) {
+            Text(this.ui.heroTag)
+              .fontSize(9.5)
+              .fontWeight(750)
+              .fontColor(this.ui.heroTagFg)
+              .backgroundColor(this.ui.heroTagBg)
+              .borderRadius(R_TAG)
+              .padding({ left: 5, right: 5, top: 2, bottom: 2 })
+              .flexShrink(0)
+          }
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        Text(this.ui.subtitle)
+          .fontSize(10.5)
+          .fontColor(this.ui.heroSub)
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+    }
+    .width('100%')
+    .padding({ left: 12, right: 12, top: 12, bottom: 12 })
+    .borderRadius(R_HERO)
+    .backgroundColor(this.ui.heroBg)
+  }
+
+  @Builder
+  writeSwitchRow(onTouch: (event: TouchEvent) => void) {
+    Row({ space: 8 }) {
+      Image($r('app.media.ic_shield'))
+        .width(17)
+        .height(17)
+        .fillColor(this.ui.allowWrite ? this.ui.primaryBg : this.ui.textFg)
+
+      Column({ space: 1 }) {
+        Text('写入类能力')
+          .fontSize(11.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.ui.textFg)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(this.ui.allowWrite ? '含截屏与启停' : '仅开放只读')
+          .fontSize(10.5)
+          .fontColor(this.ui.subFg)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+
+      Toggle({ type: ToggleType.Switch, isOn: this.ui.allowWrite })
+        .selectedColor(this.ui.primaryBg)
+        .switchPointColor('#FFFFFF')
+        .switchStyle({ unselectedColor: this.ui.switchOffBg })
+        .accessibilityText(this.ui.allowWrite ? '关闭写入类能力' : '开启写入类能力')
+        .accessibilityDescription('控制已授权应用是否可使用截屏与启停应用等写入类能力')
+        .onTouch(onTouch)
+        .onChange((on: boolean) => {
+          if (on !== this.ui.allowWrite) { this.toggleWrite(); }
+        })
+    }
+    .width('100%')
+    .padding({ left: 12, right: 10, top: 10, bottom: 10 })
+    .borderRadius(R_CARD)
+    .backgroundColor(this.ui.cardBg)
+  }
+
+  @Builder
+  appAuthorizationRow(row: RepeatItem<AppRow>, onTouch: (event: TouchEvent) => void) {
+    Row({ space: 8 }) {
+      Stack() {
+        Text(row.item.initial)
+          .fontSize(12)
+          .fontColor('#141416')
+          .fontWeight(FontWeight.Bold)
+      }
+      .width(28)
+      .height(28)
+      .borderRadius(8)
+      .backgroundColor(row.item.color)
+
+      Column({ space: 2 }) {
+        Row({ space: 4 }) {
+          Text(row.item.name)
+            .fontSize(12)
+            .fontWeight(550)
+            .fontColor(this.ui.textFg)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .flexShrink(1)
+          if (row.item.authorized) {
+            Text('SHELL')
+              .fontSize(9.5)
+              .fontWeight(750)
+              .fontColor(this.ui.okTagFg)
+              .backgroundColor(this.ui.okTagBg)
+              .borderRadius(R_TAG)
+              .padding({ left: 4, right: 4, top: 1.5, bottom: 1.5 })
+              .flexShrink(0)
+          }
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        Text(row.item.sub)
+          .fontSize(10.5)
+          .fontColor(this.ui.subFg)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+
+      Toggle({ type: ToggleType.Switch, isOn: row.item.authorized })
+        .selectedColor(this.ui.okSwitchBg)
+        .switchPointColor('#FFFFFF')
+        .switchStyle({ unselectedColor: this.ui.switchOffBg })
+        .accessibilityText((row.item.authorized ? '撤销授权 ' : '授权 ') + row.item.name)
+        .accessibilityDescription(row.item.bundle)
+        .onTouch(onTouch)
+        .onChange((on: boolean) => {
+          if (on !== this.isAuthorized(row.item.bundle)) { this.toggleApp(row.item.bundle); }
+        })
+    }
+    .width('100%')
+    .padding({ left: 10, right: 9, top: 9, bottom: 9 })
+    .borderRadius(R_CARD)
+    .backgroundColor(this.ui.cardBg)
+  }
+
+  @Builder
+  auditRefreshPill() {
+    Text('最近 ' + this.logRows.length.toString() + ' 条')
+      .fontSize(10)
+      .fontWeight(FontWeight.Bold)
+      .fontColor(this.ui.textFg)
+      .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+      .borderRadius(R_TAG)
+      .backgroundColor(this.ui.cardHighBg)
+  }
+
+  @Builder
+  themeButton(light: boolean) {
+    Button(light ? '白色' : '黑色', { type: ButtonType.Normal })
+      .stateEffect(false)
+      .fontSize(11)
+      .fontWeight(this.ui.lightTheme === light ? FontWeight.Bold : FontWeight.Medium)
+      .width('100%')
+      .height(32)
+      .padding({ left: 6, right: 6, top: 4, bottom: 4 })
+      .borderRadius(9)
+      .backgroundColor(this.ui.lightTheme === light ? this.ui.primaryBg : '#00000000')
+      .fontColor(this.ui.lightTheme === light ? '#FFFFFF' : this.ui.subFg)
+      .accessibilityText((this.ui.lightTheme === light ? '' : '选择') + (light ? '白色主题' : '黑色主题')
+        + (this.ui.lightTheme === light ? '，当前已选中' : ''))
+      .onClick(() => { this.setLightTheme(light); })
+  }
+
+  @Builder
+  settingsPortRow() {
+    Row({ space: 9 }) {
+      Image($r('app.media.ic_port'))
+        .width(16)
+        .height(16)
+        .fillColor(this.ui.textFg)
+      Column({ space: 2 }) {
+        Text('HDC 端口')
+          .fontSize(11.5)
+          .fontWeight(550)
+          .fontColor(this.ui.textFg)
+        Text(this.ui.manual > 0 ? this.ui.manual.toString() : '未设置')
+          .fontSize(10.5)
+          .fontColor(this.ui.subFg)
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+      Text('›')
+        .fontSize(17)
+        .fontColor(this.ui.dimFg)
+    }
+    .width('100%')
+    .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+    .backgroundColor(this.ui.cardBg)
+  }
+
+  @Builder
+  settingsDisableRow() {
+    Row({ space: 9 }) {
+      Image($r('app.media.ic_error_outline'))
+        .width(16)
+        .height(16)
+        .fillColor(this.ui.errFg)
+      Column({ space: 2 }) {
+        Text('停用自动启用')
+          .fontSize(11.5)
+          .fontWeight(550)
+          .fontColor(this.ui.errFg)
+        Text(this.activationError.length > 0 && !this.portDialogOpen ? this.activationError : '关闭服务与自动重连')
+          .fontSize(10.5)
+          .fontColor(this.ui.subFg)
+      }
+      .alignItems(HorizontalAlign.Start)
+    }
+    .width('100%')
+    .padding({ left: 12, right: 12, top: 6, bottom: 8 })
+    .backgroundColor(this.ui.cardBg)
+  }
+
+  @Builder
+  selfTestButton() {
+    Button('运行自检调用', { type: ButtonType.Normal })
+      .stateEffect(false)
+      .fontSize(11.5)
+      .fontWeight(FontWeight.Medium)
+      .constraintSize({ minHeight: 36 })
+      .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+      .width('100%')
+      .borderRadius(R_CTRL)
+      .backgroundColor(this.ui.cardHighBg)
+      .fontColor(this.ui.primaryTextFg)
+      .accessibilityText('运行网关隔离自检，当前结果：' + this.ui.test)
+      .onClick(() => { this.selfTest(); })
+  }
+
+  @Builder
+  portDialogButton(submit: boolean) {
+    Button(submit ? (this.activationSaving ? '保存中…' : (this.ui.connected ? '保存' : '启用')) : '取消',
+      { type: ButtonType.Normal })
+      .stateEffect(false)
+      .width('100%')
+      .height(36)
+      .fontSize(12)
+      .fontWeight(550)
+      .fontColor(submit ? '#FFFFFF' : this.ui.subFg)
+      .backgroundColor(submit ? this.ui.primaryBg : this.ui.cardHighBg)
+      .borderRadius(R_CTRL)
+      .enabled(!this.activationSaving)
+      .onClick(() => {
+        if (submit) {
+          this.submitPort();
+        } else if (!this.activationSaving) {
+          this.closePortDialog();
+        }
+      })
+  }
+
+  @Builder
+  connectedHero() {
+    Stack({ alignContent: Alignment.BottomEnd }) {
+      Image($r('app.media.ic_check_circle_outline'))
+        .width(74)
+        .height(74)
+        .fillColor(MX_OK)
+        .opacity(0.84)
+        .offset({ x: 18, y: 20 })
+
+      Column({ space: 6 }) {
+        Column({ space: 2 }) {
+          Text(this.ui.headline)
+            .fontSize(17)
+            .fontWeight(600)
+            .fontColor(this.ui.heroFg)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(this.ui.subtitle)
+            .fontSize(10)
+            .fontColor(this.ui.heroSub)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+
+        Row({ space: 6 }) {
+          Text(this.ui.heroTag)
+            .fontSize(11)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.ui.heroModeFg)
+          Text(this.ui.heroSubTag)
+            .fontSize(9.5)
+            .fontWeight(750)
+            .fontColor(this.ui.heroTagFg)
+            .backgroundColor(this.ui.heroTagBg)
+            .borderRadius(R_TAG)
+            .padding({ left: 5, right: 5, top: 2, bottom: 2 })
+        }
+        .alignItems(VerticalAlign.Center)
+      }
+      .width('100%')
+      .constraintSize({ minHeight: 76 })
+      .justifyContent(FlexAlign.SpaceBetween)
+      .alignItems(HorizontalAlign.Start)
+      .padding({ left: 13, right: 13, top: 11, bottom: 11 })
+    }
+    .width('100%')
+    .borderRadius(R_HERO)
+    .clip(true)
+    .backgroundColor(this.ui.heroBg)
+    .accessibilityText(this.ui.headline + '，' + this.ui.subtitle + '，' + this.ui.heroSubTag)
+  }
+
+  @Builder
+  overviewConnectionCard() {
+    Column({ space: 10 }) {
+      Row({ space: 10 }) {
+        Image($r('app.media.ic_terminal'))
+          .width(17)
+          .height(17)
+          .fillColor(this.ui.connected ? this.ui.okFg : this.ui.textFg)
+        Column({ space: 1 }) {
+          Text('执行身份')
+            .fontSize(11.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.ui.textFg)
+          Text(this.ui.identity)
+            .fontSize(10)
+            .fontColor(this.ui.identityColor)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+      }
+      .width('100%')
+
+      Row({ space: 10 }) {
+        Image($r('app.media.ic_port'))
+          .width(17)
+          .height(17)
+          .fillColor(this.ui.textFg)
+        Column({ space: 1 }) {
+          Text('hdcd 端口')
+            .fontSize(11.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.ui.textFg)
+          Text(this.ui.port)
+            .fontSize(10)
+            .fontColor(this.ui.portColor)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+      }
+      .width('100%')
+
+      Row({ space: 10 }) {
+        Image($r('app.media.ic_lan'))
+          .width(17)
+          .height(17)
+          .fillColor(this.ui.gatewayColor)
+        Column({ space: 1 }) {
+          Text('本地网关')
+            .fontSize(11.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.ui.textFg)
+          Text(this.ui.gateway)
+            .fontSize(10)
+            .fontColor(this.ui.gatewayColor)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+      }
+      .width('100%')
+    }
+    .width('100%')
+    .padding({ left: 12, right: 12, top: 11, bottom: 11 })
+    .borderRadius(R_CARD)
+    .backgroundColor(this.ui.cardBg)
+  }
+
+  @Builder
+  overviewAuthorizationCard() {
+    Column({ space: 10 }) {
+      Row({ space: 10 }) {
+        Image($r('app.media.ic_shield'))
+          .width(17)
+          .height(17)
+          .fillColor(this.ui.textFg)
+        Column({ space: 1 }) {
+          Text('未撤销授权')
+            .fontSize(11.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.ui.textFg)
+          Text('总计 ' + this.ui.authCount + ' 个未撤销')
+            .fontSize(10)
+            .fontColor(this.ui.subFg)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+      }
+      .width('100%')
+
+      Row({ space: 10 }) {
+        Image($r('app.media.ic_info'))
+          .width(17)
+          .height(17)
+          .fillColor(this.ui.textFg)
+        Column({ space: 1 }) {
+          Text('管理器版本')
+            .fontSize(11.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.ui.textFg)
+          Text(this.ui.version)
+            .fontSize(10)
+            .fontColor(this.ui.subFg)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+      }
+      .width('100%')
+    }
+    .width('100%')
+    .padding({ left: 12, right: 12, top: 11, bottom: 11 })
+    .borderRadius(R_CARD)
+    .backgroundColor(this.ui.cardBg)
+  }
+
+  @Builder
   overviewBody() {
     Column({ space: CARD_GAP }) {
       // HomeMiuix StatusCard: active dark-green card with bottom-end clipped CheckCircleOutline
       // watermark, or a BasicComponent-style row with the WarningCard palette when needed.
       if (this.ui.heroKind === 'ok') {
-        Stack({ alignContent: Alignment.BottomEnd }) {
-          Image($r('app.media.ic_check_circle_outline'))
-            .width(74)
-            .height(74)
-            .fillColor(MX_OK)
-            .opacity(0.84)
-            .offset({ x: 18, y: 20 })
-
-          Column({ space: 6 }) {
-            Column({ space: 2 }) {
-              Text(this.ui.headline)
-                .fontSize(17)
-                .fontWeight(600)
-                .fontColor(this.ui.heroFg)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-              Text(this.ui.subtitle)
-                .fontSize(10)
-                .fontColor(this.ui.heroSub)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-            }
-            .width('100%')
-            .alignItems(HorizontalAlign.Start)
-
-            Row({ space: 6 }) {
-              Text(this.ui.heroTag)
-                .fontSize(11)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.ui.heroModeFg)
-              Text(this.ui.heroSubTag)
-                .fontSize(9.5)
-                .fontWeight(750)
-                .fontColor(this.ui.heroTagFg)
-                .backgroundColor(this.ui.heroTagBg)
-                .borderRadius(R_TAG)
-                .padding({ left: 5, right: 5, top: 2, bottom: 2 })
-            }
-            .alignItems(VerticalAlign.Center)
-          }
-          .width('100%')
-          .constraintSize({ minHeight: 76 })
-          .justifyContent(FlexAlign.SpaceBetween)
-          .alignItems(HorizontalAlign.Start)
-          .padding({ left: 13, right: 13, top: 11, bottom: 11 })
-        }
+        PressTiltBox({
+          content: () => { this.connectedHero() },
+          fillWidth: true,
+          pressOverlayColor: this.pressOverlay(),
+          borderRadiusValue: R_HERO
+        })
         .width('100%')
-        .borderRadius(R_HERO)
-        .clip(true)
-        .backgroundColor(this.ui.heroBg)
-        .accessibilityText(this.ui.headline + '，' + this.ui.subtitle + '，' + this.ui.heroSubTag)
       } else {
-        Row({ space: 10 }) {
-          if (this.ui.busy) {
-            LoadingProgress()
-              .width(22)
-              .height(22)
-              .color(this.ui.heroFg)
-          } else {
-            Image($r('app.media.ic_error_outline'))
-              .width(22)
-              .height(22)
-              .fillColor(this.ui.heroFg)
-          }
-
-          Column({ space: 3 }) {
-            Row({ space: 5 }) {
-              Text(this.ui.headline)
-                .fontSize(15)
-                .fontWeight(550)
-                .fontColor(this.ui.heroFg)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .flexShrink(1)
-              if (this.ui.heroTag.length > 0) {
-                Text(this.ui.heroTag)
-                  .fontSize(9.5)
-                  .fontWeight(750)
-                  .fontColor(this.ui.heroTagFg)
-                  .backgroundColor(this.ui.heroTagBg)
-                  .borderRadius(R_TAG)
-                  .padding({ left: 5, right: 5, top: 2, bottom: 2 })
-                  .flexShrink(0)
-              }
-            }
-            .width('100%')
-            .alignItems(VerticalAlign.Center)
-
-            Text(this.ui.subtitle)
-              .fontSize(10.5)
-              .fontColor(this.ui.heroSub)
-              .maxLines(2)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
-          .layoutWeight(1)
-          .alignItems(HorizontalAlign.Start)
-        }
+        PressTiltBox({
+          content: () => { this.inactiveHero() },
+          tiltEnabled: !this.ui.busy && !this.activationSaving,
+          pressOverlayColor: this.pressOverlay(),
+          borderRadiusValue: R_HERO
+        })
         .width('100%')
-        .padding({ left: 12, right: 12, top: 12, bottom: 12 })
-        .borderRadius(R_HERO)
-        .backgroundColor(this.ui.heroBg)
         .accessibilityText(this.ui.headline + '，' + this.ui.subtitle)
-        .accessibilityDescription(this.ui.busy ? '' : '打开 HDC 端口设置')
+        .accessibilityDescription(this.ui.busy || this.activationSaving ? '' : '打开 HDC 端口设置')
         .onClick(() => {
           this.openPortDialog();
         })
       }
 
       // HomeMiuix InfoCard Group 1: uniform Card with icon + title + summary rows
-      Column({ space: 10 }) {
-        Row({ space: 10 }) {
-          Image($r('app.media.ic_terminal'))
-            .width(17)
-            .height(17)
-            .fillColor(this.ui.connected ? this.ui.okFg : this.ui.textFg)
-          Column({ space: 1 }) {
-            Text('执行身份')
-              .fontSize(11.5)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.ui.textFg)
-            Text(this.ui.identity)
-              .fontSize(10)
-              .fontColor(this.ui.identityColor)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
-          .layoutWeight(1)
-          .alignItems(HorizontalAlign.Start)
-        }
-        .width('100%')
-
-        Row({ space: 10 }) {
-          Image($r('app.media.ic_port'))
-            .width(17)
-            .height(17)
-            .fillColor(this.ui.textFg)
-          Column({ space: 1 }) {
-            Text('hdcd 端口')
-              .fontSize(11.5)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.ui.textFg)
-            Text(this.ui.port)
-              .fontSize(10)
-              .fontColor(this.ui.portColor)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
-          .layoutWeight(1)
-          .alignItems(HorizontalAlign.Start)
-        }
-        .width('100%')
-
-        Row({ space: 10 }) {
-          Image($r('app.media.ic_lan'))
-            .width(17)
-            .height(17)
-            .fillColor(this.ui.gatewayColor)
-          Column({ space: 1 }) {
-            Text('本地网关')
-              .fontSize(11.5)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.ui.textFg)
-            Text(this.ui.gateway)
-              .fontSize(10)
-              .fontColor(this.ui.gatewayColor)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
-          .layoutWeight(1)
-          .alignItems(HorizontalAlign.Start)
-        }
-        .width('100%')
-      }
+      PressTiltBox({
+        content: () => { this.overviewConnectionCard() },
+        fillWidth: true,
+        pressOverlayColor: this.pressOverlay(),
+        borderRadiusValue: R_CARD
+      })
       .width('100%')
-      .padding({ left: 12, right: 12, top: 11, bottom: 11 })
-      .borderRadius(R_CARD)
-      .backgroundColor(this.ui.cardBg)
 
       // HomeMiuix InfoCard Group 2: total granted registry count + installed metadata version
-      Column({ space: 10 }) {
-        Row({ space: 10 }) {
-          Image($r('app.media.ic_shield'))
-            .width(17)
-            .height(17)
-            .fillColor(this.ui.textFg)
-          Column({ space: 1 }) {
-            Text('未撤销授权')
-              .fontSize(11.5)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.ui.textFg)
-            Text('总计 ' + this.ui.authCount + ' 个未撤销')
-              .fontSize(10)
-              .fontColor(this.ui.subFg)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
-          .layoutWeight(1)
-          .alignItems(HorizontalAlign.Start)
-        }
-        .width('100%')
-
-        Row({ space: 10 }) {
-          Image($r('app.media.ic_info'))
-            .width(17)
-            .height(17)
-            .fillColor(this.ui.textFg)
-          Column({ space: 1 }) {
-            Text('管理器版本')
-              .fontSize(11.5)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.ui.textFg)
-            Text(this.ui.version)
-              .fontSize(10)
-              .fontColor(this.ui.subFg)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
-          .layoutWeight(1)
-          .alignItems(HorizontalAlign.Start)
-        }
-        .width('100%')
-      }
+      PressTiltBox({
+        content: () => { this.overviewAuthorizationCard() },
+        fillWidth: true,
+        pressOverlayColor: this.pressOverlay(),
+        borderRadiusValue: R_CARD
+      })
       .width('100%')
-      .padding({ left: 12, right: 12, top: 11, bottom: 11 })
-      .borderRadius(R_CARD)
-      .backgroundColor(this.ui.cardBg)
     }
     .width('100%')
   }
@@ -1449,42 +1741,13 @@ struct Index {
   grantBody() {
     Column({ space: CARD_GAP }) {
       // MIUIX SwitchPreference Card for write capabilities
-      Row({ space: 8 }) {
-        Image($r('app.media.ic_shield'))
-          .width(17)
-          .height(17)
-          .fillColor(this.ui.allowWrite ? this.ui.primaryBg : this.ui.textFg)
-
-        Column({ space: 1 }) {
-          Text('写入类能力')
-            .fontSize(11.5)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.ui.textFg)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Text(this.ui.allowWrite ? '含截屏与启停' : '仅开放只读')
-            .fontSize(10.5)
-            .fontColor(this.ui.subFg)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
-        .layoutWeight(1)
-        .alignItems(HorizontalAlign.Start)
-
-        Toggle({ type: ToggleType.Switch, isOn: this.ui.allowWrite })
-          .selectedColor(this.ui.primaryBg)
-          .switchPointColor('#FFFFFF')
-          .switchStyle({ unselectedColor: this.ui.switchOffBg })
-          .accessibilityText(this.ui.allowWrite ? '关闭写入类能力' : '开启写入类能力')
-          .accessibilityDescription('控制已授权应用是否可使用截屏与启停应用等写入类能力')
-          .onChange((on: boolean) => {
-            if (on !== this.ui.allowWrite) { this.toggleWrite(); }
-          })
-      }
+      PressTiltBox({
+        trackSwitchTouch: true,
+        switchContent: (onTouch: (event: TouchEvent) => void) => { this.writeSwitchRow(onTouch) },
+        pressOverlayColor: this.pressOverlay(),
+        borderRadiusValue: R_CARD
+      })
       .width('100%')
-      .padding({ left: 12, right: 10, top: 10, bottom: 10 })
-      .borderRadius(R_CARD)
-      .backgroundColor(this.ui.cardBg)
 
       // SuperUserMiuix app list header with listed-granted / listed-total fraction
       Row() {
@@ -1523,71 +1786,88 @@ struct Index {
       } else {
         // SuperUserMiuix uniform rounded Card per app row with StatusTagMiuix + Switch
         Column({ space: 8 }) {
-          ForEach(this.appRows, (r: AppRow) => {
-            Row({ space: 8 }) {
-              Stack() {
-                Text(r.initial)
-                  .fontSize(12)
-                  .fontColor('#141416')
-                  .fontWeight(FontWeight.Bold)
-              }
-              .width(28)
-              .height(28)
-              .borderRadius(8)
-              .backgroundColor(r.color)
-
-              Column({ space: 2 }) {
-                Row({ space: 4 }) {
-                  Text(r.name)
-                    .fontSize(12)
-                    .fontWeight(550)
-                    .fontColor(this.ui.textFg)
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    .flexShrink(1)
-                  if (r.authorized) {
-                    Text('SHELL')
-                      .fontSize(9.5)
-                      .fontWeight(750)
-                      .fontColor(this.ui.okTagFg)
-                      .backgroundColor(this.ui.okTagBg)
-                      .borderRadius(R_TAG)
-                      .padding({ left: 4, right: 4, top: 1.5, bottom: 1.5 })
-                      .flexShrink(0)
-                  }
-                }
-                .width('100%')
-                .alignItems(VerticalAlign.Center)
-
-                Text(r.sub)
-                  .fontSize(10.5)
-                  .fontColor(this.ui.subFg)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-              }
-              .layoutWeight(1)
-              .alignItems(HorizontalAlign.Start)
-
-              Toggle({ type: ToggleType.Switch, isOn: r.authorized })
-                .selectedColor(this.ui.okSwitchBg)
-                .switchPointColor('#FFFFFF')
-                .switchStyle({ unselectedColor: this.ui.switchOffBg })
-                .accessibilityText((r.authorized ? '撤销授权 ' : '授权 ') + r.name)
-                .accessibilityDescription(r.bundle)
-                .onChange((on: boolean) => {
-                  if (on !== this.isAuthorized(r.bundle)) { this.toggleApp(r.bundle); }
-                })
-            }
+          Repeat(this.appRows).each((row: RepeatItem<AppRow>) => {
+            PressTiltBox({
+              trackSwitchTouch: true,
+              switchContent: (onTouch: (event: TouchEvent) => void) => { this.appAuthorizationRow(row, onTouch) },
+              pressOverlayColor: this.pressOverlay(),
+              borderRadiusValue: R_CARD
+            })
             .width('100%')
-            .padding({ left: 10, right: 9, top: 9, bottom: 9 })
-            .borderRadius(R_CARD)
-            .backgroundColor(this.ui.cardBg)
-          }, (r: AppRow) => r.bundle + (r.authorized ? '#on' : '#off'))
+          }).key((row: AppRow) => row.bundle)
         }
         .width('100%')
       }
     }
     .width('100%')
+  }
+
+  @Builder
+  auditEmptyCard() {
+    Column({ space: 5 }) {
+      Image($r('app.media.ic_audit'))
+        .width(20)
+        .height(20)
+        .fillColor(this.ui.dimFg)
+      Text('暂无调用记录')
+        .fontSize(11)
+        .fontColor(this.ui.subFg)
+      Text('授权应用访问网关后显示')
+        .fontSize(10.5)
+        .fontColor(this.ui.dimFg)
+    }
+    .width('100%')
+    .padding({ left: 12, right: 12, top: 14, bottom: 14 })
+    .borderRadius(R_CARD)
+    .backgroundColor(this.ui.cardBg)
+  }
+
+  @Builder
+  auditLogCard(l: LogRow) {
+    Column({ space: 4 }) {
+      Row({ space: 6 }) {
+        Circle({ width: 6, height: 6 }).fill(l.ok ? this.ui.okSwitchBg : this.ui.errFg)
+        Text(l.title)
+          .fontSize(11.5)
+          .fontWeight(550)
+          .fontColor(this.ui.textFg)
+          .textAlign(TextAlign.Start)
+          .layoutWeight(1)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(l.time)
+          .fontSize(10.5)
+          .fontColor(this.ui.dimFg)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      Row({ space: 6 }) {
+        Text(l.ok ? '成功' : '失败')
+          .fontSize(9.5)
+          .fontWeight(750)
+          .fontColor(l.ok ? this.ui.okTagFg : this.ui.errTagFg)
+          .backgroundColor(l.ok ? this.ui.okTagBg : this.ui.errTagBg)
+          .borderRadius(R_TAG)
+          .padding({ left: 5, right: 5, top: 1.5, bottom: 1.5 })
+          .flexShrink(0)
+        Text(auditNoteLabel(l.note))
+          .fontSize(10.5)
+          .fontColor(this.ui.subFg)
+          .textAlign(TextAlign.Start)
+          .layoutWeight(1)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+    .padding({ left: 11, right: 11, top: 9, bottom: 9 })
+    .borderRadius(R_CARD)
+    .backgroundColor(this.ui.cardBg)
+    .accessibilityText(l.title + '，' + (l.ok ? '成功' : '失败') + '，' + auditNoteLabel(l.note) + '，' + l.time)
   }
 
   @Builder
@@ -1600,90 +1880,153 @@ struct Index {
           .fontColor(this.ui.subFg)
           .textAlign(TextAlign.Start)
           .layoutWeight(1)
-        Text('最近 ' + this.logRows.length.toString() + ' 条')
-          .fontSize(10)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.ui.textFg)
-          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-          .borderRadius(R_TAG)
-          .backgroundColor(this.ui.cardHighBg)
-          .accessibilityText('刷新调用日志，最近 ' + this.logRows.length.toString() + ' 条')
-          .onClick(() => { this.refreshAudit(); })
+        PressTiltBox({
+          content: () => { this.auditRefreshPill() },
+          fillWidth: false,
+          pressOverlayColor: this.pressOverlay(),
+          borderRadiusValue: R_TAG
+        })
+        .accessibilityText('刷新调用日志，最近 ' + this.logRows.length.toString() + ' 条')
+        .onClick(() => { this.refreshAudit(); })
       }
       .width('100%')
       .padding({ left: 6, right: 4 })
 
       if (this.logRows.length === 0) {
-        Column({ space: 5 }) {
-          Image($r('app.media.ic_audit'))
-            .width(20)
-            .height(20)
-            .fillColor(this.ui.dimFg)
-          Text('暂无调用记录')
-            .fontSize(11)
-            .fontColor(this.ui.subFg)
-          Text('授权应用访问网关后显示')
-            .fontSize(10.5)
-            .fontColor(this.ui.dimFg)
-        }
+        PressTiltBox({
+          content: () => { this.auditEmptyCard() },
+          fillWidth: true,
+          pressOverlayColor: this.pressOverlay(),
+          borderRadiusValue: R_CARD
+        })
         .width('100%')
-        .padding({ left: 12, right: 12, top: 14, bottom: 14 })
-        .borderRadius(R_CARD)
-        .backgroundColor(this.ui.cardBg)
       } else {
         // SulogMiuix uniform rounded Card per log entry
         Column({ space: 8 }) {
           ForEach(this.logRows, (l: LogRow) => {
-            Column({ space: 4 }) {
-              Row({ space: 6 }) {
-                Circle({ width: 6, height: 6 }).fill(l.ok ? this.ui.okSwitchBg : this.ui.errFg)
-                Text(l.title)
-                  .fontSize(11.5)
-                  .fontWeight(550)
-                  .fontColor(this.ui.textFg)
-                  .textAlign(TextAlign.Start)
-                  .layoutWeight(1)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                Text(l.time)
-                  .fontSize(10.5)
-                  .fontColor(this.ui.dimFg)
-              }
-              .width('100%')
-              .alignItems(VerticalAlign.Center)
-
-              Row({ space: 6 }) {
-                Text(l.ok ? '成功' : '失败')
-                  .fontSize(9.5)
-                  .fontWeight(750)
-                  .fontColor(l.ok ? this.ui.okTagFg : this.ui.errTagFg)
-                  .backgroundColor(l.ok ? this.ui.okTagBg : this.ui.errTagBg)
-                  .borderRadius(R_TAG)
-                  .padding({ left: 5, right: 5, top: 1.5, bottom: 1.5 })
-                  .flexShrink(0)
-                Text(auditNoteLabel(l.note))
-                  .fontSize(10.5)
-                  .fontColor(this.ui.subFg)
-                  .textAlign(TextAlign.Start)
-                  .layoutWeight(1)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-              }
-              .width('100%')
-              .alignItems(VerticalAlign.Center)
-            }
+            PressTiltBox({
+              content: () => { this.auditLogCard(l) },
+              fillWidth: true,
+              pressOverlayColor: this.pressOverlay(),
+              borderRadiusValue: R_CARD
+            })
             .width('100%')
-            .alignItems(HorizontalAlign.Start)
-            .padding({ left: 11, right: 11, top: 9, bottom: 9 })
-            .borderRadius(R_CARD)
-            .backgroundColor(this.ui.cardBg)
-            .accessibilityText(l.title + '，' + (l.ok ? '成功' : '失败') + '，' + auditNoteLabel(l.note) + '，' + l.time)
           }, (l: LogRow) => l.key)
         }
         .width('100%')
       }
     }
     .width('100%')
+  }
+
+  @Builder
+  aboutCard() {
+    Column({ space: 10 }) {
+      Row({ space: 10 }) {
+        Image($r('app.media.ic_info'))
+          .width(17)
+          .height(17)
+          .fillColor(this.ui.textFg)
+        Column({ space: 1 }) {
+          Text('版本')
+            .fontSize(11.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.ui.textFg)
+          Text(this.ui.version)
+            .fontSize(10)
+            .fontColor(this.ui.subFg)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+      }
+      .width('100%')
+
+      Row({ space: 10 }) {
+        Image($r('app.media.ic_audit'))
+          .width(17)
+          .height(17)
+          .fillColor(this.ui.textFg)
+        Column({ space: 1 }) {
+          Text('开放能力')
+            .fontSize(11.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.ui.textFg)
+          Text(CAPS.length.toString() + ' 项受控能力')
+            .fontSize(10)
+            .fontColor(this.ui.subFg)
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+      }
+      .width('100%')
+
+      Row({ space: 10 }) {
+        Image($r('app.media.ic_shield'))
+          .width(17)
+          .height(17)
+          .fillColor(this.ui.textFg)
+        Column({ space: 1 }) {
+          Text('未撤销授权')
+            .fontSize(11.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.ui.textFg)
+          Text(this.ui.authCount + ' 个未撤销')
+            .fontSize(10)
+            .fontColor(this.ui.subFg)
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+      }
+      .width('100%')
+
+      Row({ space: 10 }) {
+        Image($r('app.media.ic_terminal'))
+          .width(17)
+          .height(17)
+          .fillColor(this.ui.textFg)
+        Column({ space: 1 }) {
+          Text('连接状态')
+            .fontSize(11.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.ui.textFg)
+          Text(this.ui.diagLabel)
+            .fontSize(10)
+            .fontColor(this.ui.subFg)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+      }
+      .width('100%')
+
+      Row({ space: 10 }) {
+        Image($r('app.media.ic_lan'))
+          .width(17)
+          .height(17)
+          .fillColor(this.ui.bgColor)
+        Column({ space: 1 }) {
+          Text('后台保活')
+            .fontSize(11.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.ui.textFg)
+          Text(this.ui.bgLabel)
+            .fontSize(10)
+            .fontColor(this.ui.bgColor)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+      }
+      .width('100%')
+    }
+    .width('100%')
+    .padding({ left: 12, right: 12, top: 11, bottom: 11 })
+    .borderRadius(R_CARD)
+    .backgroundColor(this.ui.cardBg)
   }
 
   @Builder
@@ -1708,29 +2051,21 @@ struct Index {
         .width('100%')
 
         Row({ space: 4 }) {
-          Button('黑色', { type: ButtonType.Normal })
-            .fontSize(11)
-            .fontWeight(this.ui.lightTheme ? FontWeight.Medium : FontWeight.Bold)
-            .height(32)
-            .layoutWeight(1)
-            .padding({ left: 6, right: 6, top: 4, bottom: 4 })
-            .borderRadius(9)
-            .backgroundColor(this.ui.lightTheme ? '#00000000' : this.ui.primaryBg)
-            .fontColor(this.ui.lightTheme ? this.ui.subFg : '#FFFFFF')
-            .accessibilityText(this.ui.lightTheme ? '选择黑色主题' : '黑色主题，当前已选中')
-            .onClick(() => { this.setLightTheme(false); })
+          PressTiltBox({
+            content: () => { this.themeButton(false) },
+            pressOverlayColor: this.pressOverlay(),
+            borderRadiusValue: 9
+          })
+          .height(32)
+          .layoutWeight(1)
 
-          Button('白色', { type: ButtonType.Normal })
-            .fontSize(11)
-            .fontWeight(this.ui.lightTheme ? FontWeight.Bold : FontWeight.Medium)
-            .height(32)
-            .layoutWeight(1)
-            .padding({ left: 6, right: 6, top: 4, bottom: 4 })
-            .borderRadius(9)
-            .backgroundColor(this.ui.lightTheme ? this.ui.primaryBg : '#00000000')
-            .fontColor(this.ui.lightTheme ? '#FFFFFF' : this.ui.subFg)
-            .accessibilityText(this.ui.lightTheme ? '白色主题，当前已选中' : '选择白色主题')
-            .onClick(() => { this.setLightTheme(true); })
+          PressTiltBox({
+            content: () => { this.themeButton(true) },
+            pressOverlayColor: this.pressOverlay(),
+            borderRadiusValue: 9
+          })
+          .height(32)
+          .layoutWeight(1)
         }
         .width('100%')
         .padding(3)
@@ -1744,61 +2079,36 @@ struct Index {
 
       // SettingsMiuix connection preferences share the activation dialog with Overview.
       Column() {
-        Row({ space: 9 }) {
-          Image($r('app.media.ic_port'))
-            .width(16)
-            .height(16)
-            .fillColor(this.ui.textFg)
-          Column({ space: 2 }) {
-            Text('HDC 端口')
-              .fontSize(11.5)
-              .fontWeight(550)
-              .fontColor(this.ui.textFg)
-            Text(this.ui.manual > 0 ? this.ui.manual.toString() : '未设置')
-              .fontSize(10.5)
-              .fontColor(this.ui.subFg)
-          }
-          .layoutWeight(1)
-          .alignItems(HorizontalAlign.Start)
-          Text('›')
-            .fontSize(17)
-            .fontColor(this.ui.dimFg)
-        }
+        PressTiltBox({
+          content: () => { this.settingsPortRow() },
+          tiltEnabled: !this.ui.busy && !this.activationSaving,
+          pressOverlayColor: this.pressOverlay()
+        })
         .width('100%')
-        .padding({ left: 12, right: 12, top: 6, bottom: 6 })
         .accessibilityText('设置 HDC 端口，' + (this.ui.manual > 0 ? this.ui.manual.toString() : '未设置'))
         .onClick(() => { this.openPortDialog(); })
 
         if (this.ui.autoEnabled) {
-          Divider()
-            .color(this.ui.cardHighBg)
-            .margin({ left: 37, right: 12 })
-
-          Row({ space: 9 }) {
-            Image($r('app.media.ic_error_outline'))
-              .width(16)
-              .height(16)
-              .fillColor(this.ui.errFg)
-            Column({ space: 2 }) {
-              Text('停用自动启用')
-                .fontSize(11.5)
-                .fontWeight(550)
-                .fontColor(this.ui.errFg)
-              Text(this.activationError.length > 0 && !this.portDialogOpen ? this.activationError : '关闭服务与自动重连')
-                .fontSize(10.5)
-                .fontColor(this.ui.subFg)
-            }
-            .alignItems(HorizontalAlign.Start)
+          Row() {
+            Divider().color(this.ui.cardHighBg)
           }
           .width('100%')
-          .padding({ left: 12, right: 12, top: 6, bottom: 8 })
+          .padding({ left: 37, right: 12 })
+          .backgroundColor(this.ui.cardBg)
+
+          PressTiltBox({
+            content: () => { this.settingsDisableRow() },
+            tiltEnabled: !this.activationSaving,
+            pressOverlayColor: this.pressOverlay()
+          })
+          .width('100%')
           .accessibilityText('停用自动启用，关闭服务与自动重连')
           .onClick(() => { this.disableAutoEnable(); })
         }
       }
       .width('100%')
       .borderRadius(R_CARD)
-      .backgroundColor(this.ui.cardBg)
+      .clip(true)
 
       // SettingsMiuix Card 2: Gateway self-test
       Column({ space: 9 }) {
@@ -1823,130 +2133,25 @@ struct Index {
         }
         .width('100%')
 
-        Button('运行自检调用', { type: ButtonType.Normal })
-          .fontSize(11.5)
-          .fontWeight(FontWeight.Medium)
-          .constraintSize({ minHeight: 36 })
-          .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-          .width('100%')
-          .borderRadius(R_CTRL)
-          .backgroundColor(this.ui.cardHighBg)
-          .fontColor(this.ui.primaryTextFg)
-          .accessibilityText('运行网关隔离自检，当前结果：' + this.ui.test)
-          .onClick(() => { this.selfTest(); })
-      }
-      .width('100%')
-      .padding({ left: 12, right: 12, top: 11, bottom: 11 })
-      .borderRadius(R_CARD)
-      .backgroundColor(this.ui.cardBg)
-
-      // SettingsMiuix Card 3: About OHAZUKU (grouped MIUIX Card, version from bundleManager)
-      Column({ space: 10 }) {
-        Row({ space: 10 }) {
-          Image($r('app.media.ic_info'))
-            .width(17)
-            .height(17)
-            .fillColor(this.ui.textFg)
-          Column({ space: 1 }) {
-            Text('版本')
-              .fontSize(11.5)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.ui.textFg)
-            Text(this.ui.version)
-              .fontSize(10)
-              .fontColor(this.ui.subFg)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
-          .layoutWeight(1)
-          .alignItems(HorizontalAlign.Start)
-        }
-        .width('100%')
-
-        Row({ space: 10 }) {
-          Image($r('app.media.ic_audit'))
-            .width(17)
-            .height(17)
-            .fillColor(this.ui.textFg)
-          Column({ space: 1 }) {
-            Text('开放能力')
-              .fontSize(11.5)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.ui.textFg)
-            Text(CAPS.length.toString() + ' 项受控能力')
-              .fontSize(10)
-              .fontColor(this.ui.subFg)
-          }
-          .layoutWeight(1)
-          .alignItems(HorizontalAlign.Start)
-        }
-        .width('100%')
-
-        Row({ space: 10 }) {
-          Image($r('app.media.ic_shield'))
-            .width(17)
-            .height(17)
-            .fillColor(this.ui.textFg)
-          Column({ space: 1 }) {
-            Text('未撤销授权')
-              .fontSize(11.5)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.ui.textFg)
-            Text(this.ui.authCount + ' 个未撤销')
-              .fontSize(10)
-              .fontColor(this.ui.subFg)
-          }
-          .layoutWeight(1)
-          .alignItems(HorizontalAlign.Start)
-        }
-        .width('100%')
-
-        Row({ space: 10 }) {
-          Image($r('app.media.ic_terminal'))
-            .width(17)
-            .height(17)
-            .fillColor(this.ui.textFg)
-          Column({ space: 1 }) {
-            Text('连接状态')
-              .fontSize(11.5)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.ui.textFg)
-            Text(this.ui.diagLabel)
-              .fontSize(10)
-              .fontColor(this.ui.subFg)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
-          .layoutWeight(1)
-          .alignItems(HorizontalAlign.Start)
-        }
-        .width('100%')
-
-        Row({ space: 10 }) {
-          Image($r('app.media.ic_lan'))
-            .width(17)
-            .height(17)
-            .fillColor(this.ui.bgColor)
-          Column({ space: 1 }) {
-            Text('后台保活')
-              .fontSize(11.5)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.ui.textFg)
-            Text(this.ui.bgLabel)
-              .fontSize(10)
-              .fontColor(this.ui.bgColor)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
-          .layoutWeight(1)
-          .alignItems(HorizontalAlign.Start)
-        }
+        PressTiltBox({
+          content: () => { this.selfTestButton() },
+          pressOverlayColor: this.pressOverlay(),
+          borderRadiusValue: R_CTRL
+        })
         .width('100%')
       }
       .width('100%')
       .padding({ left: 12, right: 12, top: 11, bottom: 11 })
       .borderRadius(R_CARD)
       .backgroundColor(this.ui.cardBg)
+
+      PressTiltBox({
+        content: () => { this.aboutCard() },
+        fillWidth: true,
+        pressOverlayColor: this.pressOverlay(),
+        borderRadiusValue: R_CARD
+      })
+      .width('100%')
 
       Text('无 Root · 不改系统分区 · 不绕过签名')
         .fontSize(10.5)
@@ -1967,6 +2172,9 @@ struct Index {
           .fontWeight(600)
           .fontColor(this.ui.textFg)
           .textAlign(TextAlign.Center)
+          .id(PORT_DIALOG_FOCUS_ID)
+          .focusable(true)
+          .onAppear(() => { this.focusForeground(); })
         Text('输入本机无线调试端口')
           .fontSize(11)
           .fontColor(this.ui.subFg)
@@ -1990,6 +2198,11 @@ struct Index {
           .caretColor(this.ui.primaryTextFg)
           .borderRadius(R_CTRL)
           .accessibilityText('HDC 端口号，1024 到 65535')
+          .onFocus(() => {
+            this.portInputFocused = true;
+            this.crownFocus.cancel();
+          })
+          .onBlur(() => { this.portInputFocused = false; })
           .onChange((value: string) => {
             this.portText = value;
             this.activationError = '';
@@ -2006,26 +2219,23 @@ struct Index {
       .width('100%')
 
       Row({ space: 7 }) {
-        Button('取消', { type: ButtonType.Normal })
-          .layoutWeight(1)
-          .height(36)
-          .fontSize(12)
-          .fontWeight(550)
-          .fontColor(this.ui.subFg)
-          .backgroundColor(this.ui.cardHighBg)
-          .borderRadius(R_CTRL)
-          .enabled(!this.activationSaving)
-          .onClick(() => { this.closePortDialog(); })
-        Button(this.activationSaving ? '保存中…' : (this.ui.connected ? '保存' : '启用'), { type: ButtonType.Normal })
-          .layoutWeight(1)
-          .height(36)
-          .fontSize(12)
-          .fontWeight(550)
-          .fontColor('#FFFFFF')
-          .backgroundColor(this.ui.primaryBg)
-          .borderRadius(R_CTRL)
-          .enabled(!this.activationSaving)
-          .onClick(() => { this.submitPort(); })
+        PressTiltBox({
+          content: () => { this.portDialogButton(false) },
+          tiltEnabled: !this.activationSaving,
+          pressOverlayColor: this.pressOverlay(),
+          borderRadiusValue: R_CTRL
+        })
+        .height(36)
+        .layoutWeight(1)
+
+        PressTiltBox({
+          content: () => { this.portDialogButton(true) },
+          tiltEnabled: !this.activationSaving,
+          pressOverlayColor: this.pressOverlay(),
+          borderRadiusValue: R_CTRL
+        })
+        .height(36)
+        .layoutWeight(1)
       }
       .width('100%')
     }
@@ -2033,6 +2243,7 @@ struct Index {
     .padding({ left: 13, right: 13, top: 14, bottom: 13 })
     .borderRadius(R_HERO)
     .backgroundColor(this.ui.cardBg)
+    .onDigitalCrown((event: CrownEvent) => { event.stopPropagation(); })
   }
 
   // ---------------------------------------------------------------- slide
@@ -2049,11 +2260,6 @@ struct Index {
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .margin({ top: 12, bottom: 4 })
-        .id('oz-slide-' + index)
-        .focusable(!this.portDialogOpen)
-        .focusOnTouch(true)
-        .defaultFocus(index === 0)
-        .onDigitalCrown((event: CrownEvent) => crownScroll(event, scroller))
 
       Scroll(scroller) {
         Column() {
@@ -2063,27 +2269,32 @@ struct Index {
           else { this.settingsBody() }
         }
         .width('100%')
-        .padding({ top: 4, bottom: 22 })
+        .padding({ top: 4, bottom: this.slideBottomPadding })
         .onSizeChange((_old: SizeOptions, size: SizeOptions) => {
           setCrownScrollHeight(scroller, Number(size.height), false);
         })
       }
-      .width('76%')
+      .width(`${SLIDE_WIDTH * 100}%`)
       .layoutWeight(1)
       .scrollBar(BarState.Off)
-      .margin({ bottom: 30 })
-      .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(12) })
+      .margin({ bottom: SLIDE_BOTTOM_MARGIN })
+      .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(SLIDE_FADE_LENGTH) })
       .friction(0.6)
       .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       .onSizeChange((_old: SizeOptions, size: SizeOptions) => {
         setCrownScrollHeight(scroller, Number(size.height), true);
       })
-      .onDigitalCrown((event: CrownEvent) => crownScroll(event, scroller))
+      .id('oz-slide-' + index)
+      .focusable(this.tab === index && !this.portDialogOpen)
+      .focusOnTouch(true)
+      .defaultFocus(index === 0)
+      .onAppear(() => {
+        if (this.tab === index && !this.portDialogOpen) { this.focusForeground(); }
+      })
+      .onDigitalCrown((event: CrownEvent) => { this.scrollWithCrown(event, index); })
     }
     .width('100%')
     .height('100%')
-    .focusable(true)
-    .onDigitalCrown((event: CrownEvent) => crownScroll(event, scroller))
   }
 
   build() {
@@ -2105,22 +2316,21 @@ struct Index {
         .itemColor(this.ui.dotIdle)
         .selectedItemColor(this.ui.primaryBg)
         .backgroundColor('#00000000')
-        .maskColor(new LinearGradient(this.ui.lightTheme
-          ? [{ color: '#00F4F5F7', offset: 0 }, { color: '#FFF4F5F7', offset: 1 }]
-          : [{ color: '#00000000', offset: 0 }, { color: '#FF000000', offset: 1 }])))
-      .onDigitalCrown((event: CrownEvent) => crownScroll(event, this.scrollerFor(this.tab)))
+        .maskColor(new LinearGradient([{ color: '#00000000', offset: 0 }, { color: '#00000000', offset: 1 }])))
+      .onDigitalCrown((event: CrownEvent) => { this.scrollWithCrown(event, this.tab); })
       .onChange((index: number) => {
-        this.crownFocus.cancel();
         this.tab = index;
-        this.focusSlide();
+        if (!this.portDialogOpen) { this.focusForeground(); }
       })
-      .onAnimationEnd(() => { this.focusSlide(); })
+      .onAnimationEnd(() => {
+        if (!this.portDialogOpen) { this.focusForeground(); }
+      })
 
       if (this.portDialogOpen) {
         Column()
           .width('100%')
           .height('100%')
-          .backgroundColor('#99000000')
+          .backgroundColor(this.ui.lightTheme ? '#77000000' : '#66000000')
           .accessibilityLevel('no')
           .onClick(() => {
             if (!this.activationSaving) { this.closePortDialog(); }
@@ -2132,5 +2342,6 @@ struct Index {
     .height('100%')
     .backgroundColor(this.ui.canvasBg)
     .focusable(true)
+    .onSizeChange((_old: SizeOptions, size: SizeOptions) => { this.resizeSlidePadding(Number(size.width)); })
   }
 }

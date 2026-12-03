@@ -1,7 +1,4 @@
 class CrownScrollState {
-  target: number = 0;
-  lastTick: number = 0;
-  direction: number = 0;
   viewportHeight: number = -1;
   contentHeight: number = -1;
 }
@@ -27,42 +24,26 @@ export function setCrownScrollHeight(scroller: Scroller, height: number, viewpor
   }
 }
 
-/** Accumulate new crown ticks against the latest animation target. */
 export function crownScroll(event: CrownEvent, scroller: Scroller): void {
   event.stopPropagation();
+  if (event.action === CrownAction.END) { return; }
+  const degree: number = Number.isFinite(event.degree) ? -event.degree : 0;
+  if (degree === 0) { return; }
+
   const state: CrownScrollState = crownState(scroller);
-  if (event.action === CrownAction.END) {
-    state.lastTick = 0;
-    return;
-  }
-
+  const delta: number = degree * 2.5;
   try {
-    const current: number = Math.max(0, scroller.currentOffset().yOffset);
-    const now: number = Date.now();
-    const degree: number = Number.isFinite(event.degree) ? -event.degree : 0;
-    const direction: number = Math.sign(degree);
-    if (event.action === CrownAction.BEGIN || now - state.lastTick > 160
-      || (direction !== 0 && direction !== state.direction)) {
-      state.target = current;
-    }
-    state.lastTick = now;
-    if (direction === 0) { return; }
-    state.direction = direction;
-    if (direction > 0 && scroller.isAtEnd()) {
-      state.target = current;
-      return;
-    }
-
-    const velocity: number = Number.isFinite(event.angularVelocity) ? Math.abs(event.angularVelocity) : 0;
-    const gain: number = 2.5 + 2.5 * (velocity / (velocity + 160));
+    const current: number = scroller.currentOffset().yOffset;
+    if (!Number.isFinite(current)) { return; }
     const maxOffset: number = state.viewportHeight >= 0 && state.contentHeight >= 0
       ? Math.max(0, state.contentHeight - state.viewportHeight) : Number.POSITIVE_INFINITY;
-    state.target = Math.max(0, Math.min(maxOffset, state.target + degree * gain));
-    if (state.target === current) { return; }
+    const boundedCurrent: number = Math.max(0, Math.min(maxOffset, current));
+    const target: number = Math.max(0, Math.min(maxOffset, boundedCurrent + delta));
+    if (target === current) { return; }
     try {
-      scroller.scrollTo({ xOffset: 0, yOffset: state.target, animation: { duration: 95, curve: Curve.EaseOut } });
+      scroller.scrollTo({ xOffset: 0, yOffset: target, animation: false, canOverScroll: false });
     } catch (err) {
-      scroller.scrollBy(0, state.target - current);
+      scroller.scrollBy(0, target - current);
     }
   } catch (err) {
     // The view can be briefly detached during a page transition.

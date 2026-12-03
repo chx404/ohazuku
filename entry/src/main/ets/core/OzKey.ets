@@ -1,4 +1,5 @@
 import { huks } from '@kit.UniversalKeystoreKit';
+import { BusinessError } from '@kit.BasicServicesKit';
 
 const HDC_KEY_ALIAS: string = 'ohazuku.hdc.identity.v1';
 const RSA_KEY_BITS: number = huks.HuksKeySize.HUKS_RSA_KEY_SIZE_3072;
@@ -17,10 +18,16 @@ let pendingPublicKey: Promise<Uint8Array> | null = null;
 
 async function loadPublicKey(): Promise<Uint8Array> {
   const options: huks.HuksOptions = { properties: [] };
-  if (!await huks.hasKeyItem(HDC_KEY_ALIAS, options)) {
-    await huks.generateKeyItem(HDC_KEY_ALIAS, { properties: SIGN_PROPERTIES });
+  let result: huks.HuksReturnResult;
+  try {
+    if (!await huks.hasKeyItem(HDC_KEY_ALIAS, options)) {
+      await huks.generateKeyItem(HDC_KEY_ALIAS, { properties: SIGN_PROPERTIES });
+    }
+    result = await huks.exportKeyItem(HDC_KEY_ALIAS, options);
+  } catch (err) {
+    console.error('[OZPROBE] HUKS public key operation failed, code=' + String((err as BusinessError).code));
+    throw err as Error;
   }
-  const result: huks.HuksReturnResult = await huks.exportKeyItem(HDC_KEY_ALIAS, options);
   const publicKey: Uint8Array | undefined = result.outData;
   if (publicKey === undefined || publicKey.length === 0 || publicKey[0] !== 0x30) {
     throw new Error('HUKS did not return an X.509 public key');
@@ -42,12 +49,15 @@ export async function getHdcPublicKey(): Promise<Uint8Array> {
 
 export async function signHdcChallenge(data: Uint8Array): Promise<Uint8Array> {
   const options: huks.HuksOptions = { properties: SIGN_PROPERTIES };
-  const session: huks.HuksSessionHandle = await huks.initSession(HDC_KEY_ALIAS, options);
+  let session: huks.HuksSessionHandle | undefined;
   let result: huks.HuksReturnResult;
   try {
+    session = await huks.initSession(HDC_KEY_ALIAS, options);
     result = await huks.finishSession(session.handle, { properties: SIGN_PROPERTIES, inData: data });
   } catch (err) {
-    try { await huks.abortSession(session.handle, options); } catch (abortError) { }
+    if (session !== undefined) {
+      try { await huks.abortSession(session.handle, options); } catch (abortError) { }
+    }
     throw err as Error;
   }
   const signature: Uint8Array | undefined = result.outData;
